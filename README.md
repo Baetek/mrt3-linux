@@ -1,155 +1,131 @@
-# Magenta RealTime
+# MRT3 Linux — Real-Time Audio-to-Audio on NVIDIA CUDA
 
-[![CLI Tests](https://github.com/magenta/magenta-realtime/actions/workflows/cli_tests.yml/badge.svg)](https://github.com/magenta/magenta-realtime/actions/workflows/cli_tests.yml)
+> **Unofficial Linux CUDA real-time port** built on top of Google DeepMind's Apache-2.0 [`magenta/magenta-realtime`](https://github.com/magenta/magenta-realtime) codebase (not affiliated with or endorsed by Google). All upstream `magenta_rt/` files remain unmodified; the original upstream documentation is preserved in [`UPSTREAM_README.md`](UPSTREAM_README.md).
 
-> [!NOTE]
-> **Pre-built Apps & Plugins: [MRT2](https://magenta.withgoogle.com/mrt2) and [MRT3](https://magenta.withgoogle.com/mrt3).**
+Run **Magenta RealTime 3 (MRT3)** — a 2.3B-parameter streaming audio-to-audio accompaniment model — **live at 25 Hz (40 ms frames) with low latency and zero dropouts on Linux + NVIDIA GPUs** via PipeWire and a browser-based studio UI.
 
-Magenta RealTime is a family of open-weights models for real-time music generation:
-Magenta RealTime 2 (MRT2) is steered by text, audio prompts, and MIDI, and Magenta RealTime 3 (MRT3)
-generates an accompaniment for an input track. See [MODEL.md](MODEL.md) for the model cards. 
+---
 
-This project contains:
-* Open-weights models ([MRT2](https://huggingface.co/google/magenta-realtime-2), [MRT3](https://huggingface.co/google/magenta-realtime-3))
-* A [Python library](docs/inference.md) `magenta-rt` for inference with JAX and MLX backends
-* A [C++ inference engine](core/README.md) `magentart::core` for efficient streaming audio generation on Apple Silicon MacBooks
-* A suite of [example applications](examples/README.md) built on the inference engine.
+## Quick Start
 
-Use this project to run inference, build a DAW plugin, or embed the model into new applications of your imagination.
-Future updates will support supervised fine-tuning.
+### Prerequisites
+- **Linux** (x86_64) with an **NVIDIA GPU** (Ampere / Ada Lovelace / Hopper recommended; 8+ GB VRAM for INT8/INT4, 12+ GB for BF16) and NVIDIA proprietary drivers (`nvidia-smi` working)
+- **PipeWire** (standard on modern Ubuntu/Fedora/Arch) and **PortAudio**:
+  ```bash
+  # Ubuntu / Debian
+  sudo apt update && sudo apt install -y libportaudio2 portaudio19-dev
 
-📖 **Full documentation:** https://magenta.github.io/magenta-realtime/
-(or build it locally — see [`docs/README.md`](docs/README.md)).
+  # Fedora
+  sudo dnf install -y portaudio portaudio-devel
 
-> [!NOTE]
-> **Looking for Magenta RealTime v1?** The original model and code have been moved to the [`v1_legacy`](https://github.com/magenta/magenta-realtime/tree/v1_legacy) branch.
+  # Arch
+  sudo pacman -S --needed portaudio
+  ```
 
-## Repo Highlights
+### One-Line Install
+Clones this repository to `~/mrt3-linux`, creates a Python 3.12 virtualenv via `uv`, installs JAX CUDA + audio/web dependencies, downloads the official MRT3 weights (~9.5 GB one-time from Google's HuggingFace repo), and links `mrt3-linux` into `~/.local/bin`:
 
-- `magenta_rt/` — Python inference library (JAX / MLX backends).
-- `core/` — C++ inference library (`magentart::core`).
-- `examples/hello_a2a/` — an app for live audio-to-audio accompaniment (MRT3).
-- `examples/mrt2/auv3/` — All-in-one AUv3 plugin for DAWs (MRT2).
-- `examples/mrt2/standalone/` — All-in-one standalone macOS app (MRT2).
-- `examples/jam/` — App for exploring note control (MRT2).
-- `examples/collider/` — App for exploring prompt space (MRT2).
-- `examples/python/` — Python audio-to-audio examples: `a2a_file_to_file.py` and `a2a_live.py` (MRT3).
-- `notebooks/` — `mrt2_inference_demo.ipynb` and `mrt3_inference_demo.ipynb` for trying the Python API.
+```bash
+curl -fsSL https://raw.githubusercontent.com/Baetek/mrt3-linux/main/install.sh | bash
+```
 
-## Hardware requirements
+*(Already cloned the repo? Just run `./install.sh` inside it.)*
 
-**Real-time streaming** requires **Apple Silicon** (M-series). We offer three models so far:
+### One-Line Run
+```bash
+mrt3-linux --open
+```
+*(Or `./run-realtime.sh --open` inside the repo directory.)*
 
-- **`mrt2_small`** (230M parameters) — MIDI model, runs real-time on any Apple Silicon Mac, including Air models.
-- **`mrt2_base`** (2.4B parameters) — MIDI model, higher quality; requires a Pro/Max chip for real-time streaming.
-- **`mrt3_base`** (2.3B parameters) — A2A model, higher quality; requires a Pro/Max chip for real-time streaming.
+The web UI opens immediately at **`http://127.0.0.1:7860/`** with a live compiling spinner while weights load and XLA builds the single-graph CUDA kernel (~20s on first run; cached on disk in `~/.cache/magenta-rt/jax-xla-cache-v3` for **~3s** startups afterwards).
 
-The table below shows which devices support **real-time streaming** (generating audio faster than playback):
+---
 
-| Device | `mrt2_small` (230M) | `mrt2_base` (2.4B) | `mrt3_base` (2.3B) |
+## Performance Benchmarks
+
+Measured on an **ASUS ROG Strix G18** (Intel i9-13980HX, **RTX 4090 Laptop GPU 16 GB**, Ubuntu Linux, PipeWire, Focusrite Scarlett 4i4 USB → Bluetooth A2DP headphones) streaming live 48 kHz stereo audio at 25 fps (40 ms frame budget):
+
+| Metric | Baseline JAX BF16 (Linux) | **MRT3 Linux Single-Graph INT8** | Improvement |
 |---|---|---|---|
-| M5 Max | ✅ | ✅ | ✅ |
-| M3 Max | ✅ | ✅ | ✅ |
-| M2 Max | ✅ | ✅ | ✅ |
-| M4 Pro | ✅ | ✅ | ✅ |
-| M2 Pro | ✅ | ❌ | ❌ |
-| M1 Pro | ✅ | ❌ | ❌ |
-| M4 Air | ✅ | ❌ | ❌ |
-| M3 Air | ✅ | ❌ | ❌ |
-| M1 Air | ✅ | ❌ | ❌ |
+| **Frame Latency (median / max)** | 25.1 ms → **71–82 ms** spikes | **13.9 ms** (max **15.2 ms**) | **~2× faster**, zero spikes > 40 ms |
+| **Live Server CPU Usage** | ~78% (CUDA spin-wait) | **~6.4%** | **12× lower CPU** |
+| **GPU Power Draw & Temp** | 100.4 W · 87 °C (SW thermal throttle) | **~60 W · 66–69 °C** (no throttle) | **-40 W**, stays cool indefinitely |
+| **GPU Utilization (at 25 fps)** | 63% | **26–37%** | Plenty of thermal headroom |
+| **CUDA Launches / Frame** | 157 launches + per-step graph updates | **1 single CUDA Graph** · **0 updates** | Immune to CPU clock throttling |
+| **BF16 Numerical Fidelity** | Reference | `0.999995` logit cosine sim · `40/40` enc tokens | Exact math preserved |
 
-> **Note:** All models can also run **offline (non-real-time) inference** on any Apple Silicon Mac or NVIDIA GPU via the Python library. See more details on [`docs/models.md`](docs/models.md).
+### Selectable Precision Modes (Live in UI)
+Switch right inside **Engine & Latency → Precision** (each precision compiles once in ~20s and caches on disk):
 
-## Quickstart on Apple Silicon
+| Mode | Speed (RTX 4090 Laptop) | VRAM | Power | Notes |
+|---|---|---|---|---|
+| **INT8** *(default)* | ~13.9 ms / frame | ~2.8 GB | ~60 W | Best balance — near-lossless, cool, rock-solid |
+| **FP8** | ~14.0 ms / frame | ~2.8 GB | ~60 W | Native Ada/Hopper `e4m3fn` with safe clamping |
+| **INT4** *(Group-64)* | ~10 ms / frame | ~1.7 GB | ~45 W | Fastest & coolest — great for smaller GPUs / laptops |
+| **BF16** | ~19 ms / frame | ~5.0 GB | ~80 W | Full 16-bit unquantized weights |
 
+You can also set the startup precision via environment variable:
 ```bash
-# Install uv if you haven't and create a venv
-curl -LsSf https://astral.sh/uv/install.sh | sh
-uv venv --python 3.12
-source .venv/bin/activate
-
-# Install dependencies (Python dev)
-uv pip install "magenta-rt[mlx]"
-
-# Download resources: style model and codec model
-# (i.e., MusicCoCa and SpectroStream)
-mrt models init
-# Download the streaming model you want to use
-mrt models download
-# Generate 4 seconds of music (change to `mrt2_small` for small model)
-mrt mlx generate --prompt "disco funk" --duration 4.0 --model=mrt2_base
-
-# Audio-to-audio: generate an accompaniment for a track (see docs/audio_to_audio.md)
-mrt models init --a2a
-mrt models download mrt3_base --a2a
-mrt mlx generate --model=mrt3_base --input-audio song.wav --prompt "flute" --role bass -o out.wav
+MRT3_QUANT=int4 mrt3-linux --open
 ```
 
-### Python Development
+---
 
-For local development, clone the repo instead of installing from PyPI:
+## Summary of Changes vs. Upstream `magenta/magenta-realtime`
 
-```bash
-git clone https://github.com/magenta/magenta-realtime.git
-cd magenta-realtime
-uv pip install -e ".[mlx]"
-```
+Upstream `magenta-realtime` targets Apple Silicon (macOS C++ / MLX) for real-time streaming. Rather than modifying any upstream files under `magenta_rt/`, all Linux real-time infrastructure lives cleanly in [`linux_rt/`](linux_rt/), [`install.sh`](install.sh), and [`run-realtime.sh`](run-realtime.sh):
 
-### C++ App Development
+### 1. Single-CUDA-Graph JAX Engine ([`linux_rt/fast_mrt3_jax.py`](linux_rt/fast_mrt3_jax.py), [`linux_rt/jax_a2a_backend.py`](linux_rt/jax_a2a_backend.py))
+- **Eliminated all 157 CUDA Graph breaks → 1 single `kCommandBuffer`**:
+  - Replaced `cuFFT` STFT/ISTFT with `sl.STFT(..., use_dft_matrix=True)` and an exact float64-derived COLA `MatrixInverseSTFT` (eliminating `kFft` graph breaks).
+  - Enabled `--xla_gpu_experimental_enable_conv_fusion=true` so all 80 SpectroStream `Conv2D`/`Conv2DTranspose` layers lower into cuDNN Graph API calls inside the same single CUDA Graph.
+- **Zero per-frame CUDA Graph updates**:
+  - All mutable inputs, outputs, and KV-caches use fixed donated GPU buffers updated in-place via `cuMemcpyHtoD_v2` / `cuMemcpyDtoH_v2`. Buffer pointers stay invariant across every step, preventing XLA from re-recording the ~2,000-node graph each frame (which previously stretched latency to 70+ ms whenever laptop CPUs thermally clocked down).
+- **Persistent `CU_CTX_SCHED_BLOCKING_SYNC`**:
+  - Calls `cuDevicePrimaryCtxSetFlags(0, 0x04)` **and** `cuDevicePrimaryCtxRetain` before JAX/MLX initialize, preventing XLA from silently resetting the context back to 100% CPU spin-wait. Cuts live server CPU usage from ~78% to ~6.4%.
+- **Algorithmic & kernel speedups (exact MRT3 math preserved)**:
+  - Fused self-attention QKV and cross-attention KV projections.
+  - Pre-multiplied depth-decoder token embeddings (`decoder_embedding * sqrt(3072) @ depth_input_adapter`), removing 11 matmuls/frame.
+  - Per-codebook sliced `to_logits` (`1024` logits instead of `12,294` — 12× smaller) and 1024-way top-k sampling.
+  - Scale-after-matmul weight-only quantization (`(x @ w_q.astype(bf16)) * scale` for INT8/FP8, group-64 einsum for INT4) that triggers XLA's fused Triton dequant-GEMV (~470 GB/s).
+  - Exact `bfloat16` Distance-Aware Dropout (`dad_alpha`), eliminating fp32 attention dtype promotion.
 
-To get started building C++ apps, perform the following setup:
+### 2. Low-Latency PipeWire Audio Engine ([`linux_rt/a2a_engine.py`](linux_rt/a2a_engine.py), [`linux_rt/audio_io.py`](linux_rt/audio_io.py), [`linux_rt/mlx_worker.py`](linux_rt/mlx_worker.py))
+- **Decoupled PipeWire Input/Output streams** (`blocksize=480` = 10 ms, exact divisor of 40 ms MRT3 frames) with a self-recovering `StereoRingBuffer`, click-free 10 ms fade-in recovery, and live buffer cushion control (`40 / 50 / 60 / 80 / 120 / 160 / 240 ms`).
+- **Native PipeWire device discovery (`pw-dump` / `wpctl`)** so USB audio interfaces and Bluetooth A2DP headphones appear and switch cleanly without restarting the server.
+- **Automatic mono/stereo channel routing (`auto`)** — detects single-channel USB interfaces (e.g. Focusrite Scarlett Ch 1 mic/guitar with silent Ch 2) and mirrors the active channel to stereo automatically.
+- **Hybrid Intel P-core / E-core thread pinning & bounded MusicCoCa TFLite** (`num_threads=2` on E-cores) so typing a new style prompt never causes 32-thread XNNPACK CPU storms or audio glitches.
 
-```bash
-# Install dependencies
-uv pip install "cmake<3.28"
-cmake . -B build
+### 3. Focused MRT3 Live Web UI ([`linux_rt/server.py`](linux_rt/server.py), [`linux_rt/web_assets.py`](linux_rt/web_assets.py), [`linux_rt/cli.py`](linux_rt/cli.py))
+- **Instant-start UI**: Port `7860` opens in ~2 seconds while weights load/compile on a background thread, displaying a live compiling spinner with stage updates.
+- **Streamlined for MRT3 Live Audio-to-Audio**: Style prompt steering, Target Role pills (`Auto`, `Bass`, `Drums`, `Other`, combos, `Full Band`), Live Mic / Looping File modes, Input/Output/Channel/Buffer/Precision pickers, inline descriptions for every control, **↺ Reset Defaults** button (plus double-click any slider/label to reset individually), live dBFS meters, latency/drop stats, and stereo WAV recording.
 
-# Build hello_mrt2, a basic command-line interface (MRT2)
-cmake --build build --target hello_mrt2 -j10
-./build/examples/hello_mrt2/hello_mrt2 \
-    ~/Documents/Magenta/magenta-rt-v3/models/mrt2_base/mrt2_base.mlxfn \
-    ~/Documents/Magenta/magenta-rt-v3/resources \
-    100 \
-    --prompt "ambient pads with sub bass"
+---
 
-# Build and install the MRT3 - Hello A2A app (MRT3) to ~/Applications
-cmake --build build --target deploy_mrt3_hello_a2a -j10
-```
+## Controls & Jamming Tips
 
-See the full documentation:
+- **Use headphones** when jamming with a microphone so MRT3 doesn't hear and feedback on its own output.
+- **DAW / App routing on PipeWire**: Use `qpwgraph` or `helvum` to route any DAW track, synth, or browser audio straight into `alsa_capture.python3.12`.
+- **Buffer guide**:
+  - `40–60 ms`: Wired headphones / USB interface direct output
+  - `80 ms` *(default)*: Lowest reliable cushion for most setups
+  - `120–160 ms`: Extra safety margin for Bluetooth A2DP headphones
+- **Guidance tips**:
+  - **Style CFG** (`1.4`): Raise to push harder toward your text prompt; lower to `0` to ignore the prompt.
+  - **Audio CFG** (`0.60`): Raise to lock more tightly to your live rhythm/harmony.
+  - **Role CFG** (`3.6`): Raise to keep MRT3 strictly inside the chosen instrument stem.
+  - **Self-Memory (α)** (`0.90`): Lower for faster reaction to sudden chord/tempo changes; raise for a steadier groove.
 
-- [Installation](docs/installation.md)
-- [Models & checkpoints](docs/models.md)
-- [Inference](docs/inference.md)
-- [Audio-to-audio](docs/audio_to_audio.md)
-- [Apps](docs/apps/index.md)
-- [Exporting models](docs/exporting.md)
-- [Latency benchmark](docs/benchmark.md)
-- [Testing](docs/testing.md)
+---
 
-## Other resources
+## License, Attribution & Citation
 
-- [MRT2 Get Started](https://magenta.withgoogle.com/mrt2)
-- [MRT2 Blog Post](https://magenta.withgoogle.com/magenta-realtime-2)
-- [MRT2 Hugging Face](https://huggingface.co/google/magenta-realtime-2)
-- [MRT3 Get Started](https://magenta.withgoogle.com/mrt3)
-- [MRT3 Blog Post](https://magenta.withgoogle.com/magenta-realtime-3)
-- [MRT3 Hugging Face](https://huggingface.co/google/magenta-realtime-3)
+- **Code License**: [Apache License 2.0](LICENSE) (upstream codebase Copyright 2026 Google LLC; Linux real-time modifications distributed under Apache License 2.0 with all upstream copyright notices retained).
+- **Model Weights**: Downloaded directly from Google's official [`google/magenta-realtime-3`](https://huggingface.co/google/magenta-realtime-3) HuggingFace repository at install time (not stored in this repository) under [Creative Commons Attribution 4.0 International (CC-BY-4.0)](https://creativecommons.org/licenses/by/4.0/legalcode) and Google's [MRT3 Terms of Use](MODEL-MRT3.md#terms-of-use).
 
-## License
+If you use Magenta RealTime in your work, please cite Google DeepMind's technical report:
 
-The code is licensed under [Apache 2.0](LICENSE) and the model weights under
-[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/legalcode).
-See the terms of use in the model cards ([MRT2](MODEL-MRT2.md#terms-of-use),
-[MRT3](MODEL-MRT3.md#terms-of-use)).
-
-## Citing this work
-
-Please cite our previous [technical report](https://arxiv.org/abs/2508.04651):
-
-**BibTeX:**
-
-```
+```bibtex
 @inproceedings{gdmlyria2025live,
     title={Live Music Models},
     author={Caillon, Antoine and McWilliams, Brian and Tarakajian, Cassie and Simon, Ian and Manco, Ilaria and Engel, Jesse and Constant, Noah and Li, Pen and Denk, Timo I. and Lalama, Alberto and Agostinelli, Andrea and Huang, Anna and Manilow, Ethan and Brower, George and Erdogan, Hakan and Lei, Heidi and Rolnick, Itai and Grishchenko, Ivan and Orsini, Manu and Kastelic, Matej and Zuluaga, Mauricio and Verzetti, Mauro and Dooley, Michael and Skopek, Ondrej and Ferrer, Rafael and Borsos, Zal{\'a}n and van den Oord, {\"A}aron and Eck, Douglas and Collins, Eli and Baldridge, Jason and Hume, Tom and Donahue, Chris and Han, Kehang and Roberts, Adam},
