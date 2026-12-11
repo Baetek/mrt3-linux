@@ -408,8 +408,13 @@ class LinuxStudioState:
                 self.a2a.input_channel_mode = mode
             return
         if mtype == "setBufferMs":
-            val = msg.get("value", 80)
-            self.a2a.set_buffer_ms(int(val))
+            val = msg.get("value", 60.0)
+            self.a2a.set_buffer_ms(float(val))
+            return
+        if mtype == "setUltraLowIo":
+            val = bool(msg.get("value", False))
+            await asyncio.to_thread(self.a2a.set_ultra_low_io, val)
+            await self.broadcast_a2a(self.a2a.get_state_dict())
             return
         if mtype == "setBufferFrames":
             val = msg.get("value", 2)

@@ -64,6 +64,17 @@ class StereoRingBuffer:
             self._read_pos = self._write_pos
             self._available = 0
 
+    def trim_to(self, max_samples: int) -> int:
+        """Discard oldest buffered samples above `max_samples` to shrink latency immediately."""
+        keep = max(0, int(max_samples))
+        with self._lock:
+            excess = self._available - keep
+            if excess <= 0:
+                return 0
+            self._read_pos = (self._read_pos + excess) % self._capacity
+            self._available -= excess
+            return excess
+
     def write(self, frames: np.ndarray) -> bool:
         """Write shape (N, 2) float32 audio frames into the ring buffer."""
         n = frames.shape[0]

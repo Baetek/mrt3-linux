@@ -492,16 +492,23 @@ A2A_UI_HTML = """<!doctype html>
       <h2 style="margin-top:16px;">Engine &amp; Latency</h2>
       <div class="row">
         <div style="width:90px;font-size:12.5px;color:var(--muted);">Buffer</div>
-        <select id="bufSelect">
-          <option value="40">40 ms (Ultra-Low — Wired)</option>
-          <option value="50">50 ms (Min Cushion)</option>
-          <option value="60">60 ms (Very Low)</option>
-          <option value="80" selected>80 ms (Low — Recommended)</option>
-          <option value="120">120 ms (Balanced)</option>
-          <option value="160">160 ms (BT Safe)</option>
-          <option value="240">240 ms (Extra Smooth)</option>
+        <select id="bufSelect" title="Extra output jitter cushion on top of MRT3's 40 ms (25 Hz) codec frame. Lower = tighter feel; raise if you hear dropouts.">
+          <option value="40">+0 ms extra (40 ms · Zero Cushion — Wired)</option>
+          <option value="42.5">+2.5 ms extra (42.5 ms · Hair-Trigger)</option>
+          <option value="45">+5 ms extra (45 ms · Studio Ultra-Low)</option>
+          <option value="50">+10 ms extra (50 ms · Very Low)</option>
+          <option value="55">+15 ms extra (55 ms · Low)</option>
+          <option value="60" selected>+20 ms extra (60 ms · Low — Recommended)</option>
+          <option value="80">+40 ms extra (80 ms · Balanced / BT)</option>
+          <option value="120">+80 ms extra (120 ms · Smooth / BT Safe)</option>
+          <option value="160">+120 ms extra (160 ms · Extra Safe)</option>
+          <option value="240">+200 ms extra (240 ms · Max Cushion)</option>
         </select>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin:-4px 0 10px 100px;cursor:pointer;">
+        <input type="checkbox" id="ultraLowIoCheck" /> Ultra-Low 5 ms PipeWire I/O (2.5 ms block — Wired USB only)
+      </label>
+      <div class="ctrl-desc" style="margin:-6px 0 12px 100px;">Default I/O is 10 ms (5 ms block, BT-safe). Enable 5 ms I/O on wired interfaces to shave another ~10 ms round-trip.</div>
       <div class="row">
         <div style="width:90px;font-size:12.5px;color:var(--muted);">Precision</div>
         <select id="quantSelect" title="Weight precision for the JAX CUDA Graph engine. First switch to a new precision compiles once (~20s) and caches on disk.">
@@ -704,7 +711,12 @@ A2A_UI_HTML = """<!doctype html>
         if (st.inputFile) document.getElementById('fileNameLabel').textContent = 'Loaded: ' + st.inputFile;
         const bufEl = document.getElementById('bufSelect');
         if (st.bufferMsTarget && document.activeElement !== bufEl) {
-          bufEl.value = String(st.bufferMsTarget);
+          const vStr = String(st.bufferMsTarget).replace(/\\.0$/, '');
+          bufEl.value = vStr;
+        }
+        const ulioEl = document.getElementById('ultraLowIoCheck');
+        if (ulioEl && 'ultraLowIo' in st && document.activeElement !== ulioEl) {
+          ulioEl.checked = !!st.ultraLowIo;
         }
         const chEl = document.getElementById('chModeSelect');
         if (st.inputChannelMode && document.activeElement !== chEl) {
@@ -800,7 +812,10 @@ A2A_UI_HTML = """<!doctype html>
       send({ type: 'setInputChannelMode', value: e.target.value });
     });
     document.getElementById('bufSelect').addEventListener('change', e => {
-      send({ type: 'setBufferMs', value: parseInt(e.target.value, 10) });
+      send({ type: 'setBufferMs', value: parseFloat(e.target.value) });
+    });
+    document.getElementById('ultraLowIoCheck').addEventListener('change', e => {
+      send({ type: 'setUltraLowIo', value: e.target.checked });
     });
     document.getElementById('quantSelect').addEventListener('change', e => {
       const mode = e.target.value;

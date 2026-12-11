@@ -55,9 +55,11 @@ logger = logging.getLogger(__name__)
 
 TOKEN_OFFSET = NUM_RESERVED_TOKENS + 1  # 7
 A2A_RING_CAPACITY = 32_768  # ~682 ms physical stereo capacity
-AUDIO_BLOCKSIZE = 480  # 10.0 ms = exact FRAME_SAMPLES / 4 (ultra-low latency PipeWire quantum)
-AUDIO_STREAM_LATENCY = 0.02  # 20 ms PipeWire target (auto-clamps up for Bluetooth A2DP if needed)
-FADE_SAMPLES = 480  # 10 ms click-free crossfade/fade-in
+AUDIO_BLOCKSIZE = 240  # 5.0 ms = exact FRAME_SAMPLES / 8 (low-latency BT-safe PipeWire quantum)
+AUDIO_STREAM_LATENCY = 0.01  # 10 ms PipeWire target (0 xruns on USB & Bluetooth A2DP)
+ULTRA_LOW_BLOCKSIZE = 120  # 2.5 ms = exact FRAME_SAMPLES / 16 (wired USB interfaces only)
+ULTRA_LOW_STREAM_LATENCY = 0.005  # 5 ms PipeWire target (wired USB only)
+FADE_SAMPLES = 240  # 5 ms click-free crossfade/fade-in
 
 
 def _dbfs(x: np.ndarray) -> float:
@@ -136,9 +138,11 @@ class LinuxMRT3A2AEngine:
         self._auto_mono_env_l: float = 0.0
         self._auto_mono_env_r: float = 0.0
         self._effective_channel_mode: str = "stereo"
-        # Output cushion target in milliseconds (40, 50, 60, 80, 120, 160, 240)
-        self.buffer_ms: int = 80
+        # Output cushion target in milliseconds (40.0 = +0ms extra cushion .. 240.0)
+        self.buffer_ms: float = 60.0
         self.buffer_frames: int = 2
+        self.ultra_low_io: bool = False
+        self._active_blocksize: int = AUDIO_BLOCKSIZE
 
         # Input source: "live" (mic/line-in/loopback) or "file" (looping WAV/audio)
         self.input_mode: str = "live"
@@ -197,17 +201,31 @@ class LinuxMRT3A2AEngine:
     def model_name(self) -> str:
         return self._model_name or "No model loaded"
 
-    def set_buffer_ms(self, ms: int) -> None:
-        ms = max(40, min(280, int(ms)))
+    def set_buffer_ms(self, ms: float) -> None:
+        ms = max(40.0, min(280.0, float(ms)))
         self.buffer_ms = ms
         self.buffer_frames = max(1, int(round(ms / 40.0)))
-        self._out_ring.set_virtual_capacity(
-            max(FRAME_SAMPLES, int(round(ms * SAMPLE_RATE / 1000.0)))
-        )
+        target = max(FRAME_SAMPLES, int(round(ms * SAMPLE_RATE / 1000.0)))
+        self._out_ring.set_virtual_capacity(target)
+        # Immediately trim excess queued samples so lowering buffer cuts latency right away
+        self._out_ring.trim_to(target)
         self._dropped_frames = 0
 
+    def set_ultra_low_io(self, enabled: bool) -> None:
+        """Toggle 5 ms / 120-sample (2.5 ms) PipeWire I/O mode for wired USB interfaces."""
+        enabled = bool(enabled)
+        if enabled == self.ultra_low_io:
+            return
+        with self._lifecycle_lock:
+            was_playing = self._playing
+            if was_playing:
+                self._stop_locked()
+            self.ultra_low_io = enabled
+            if was_playing:
+                self._start_locked()
+
     def set_buffer_frames(self, frames: int) -> None:
-        self.set_buffer_ms(max(1, min(7, int(frames))) * 40)
+        self.set_buffer_ms(max(1, min(7, int(frames))) * 40.0)
 
     def set_quant_mode(self, mode: str) -> bool:
         """Switch JAX CUDA weight precision (int4 / int8 / fp8 / bf16) cleanly."""
@@ -582,14 +600,18 @@ class LinuxMRT3A2AEngine:
             out_ch = 2
         self._out_channels = max(1, out_ch)
 
+        blocksize = ULTRA_LOW_BLOCKSIZE if self.ultra_low_io else AUDIO_BLOCKSIZE
+        stream_latency = ULTRA_LOW_STREAM_LATENCY if self.ultra_low_io else AUDIO_STREAM_LATENCY
+        self._active_blocksize = blocksize
+
         try:
             self._out_stream = sd.OutputStream(
                 samplerate=SAMPLE_RATE,
-                blocksize=AUDIO_BLOCKSIZE,
+                blocksize=blocksize,
                 channels=self._out_channels,
                 dtype="float32",
                 device=out_dev,
-                latency=AUDIO_STREAM_LATENCY,
+                latency=stream_latency,
                 callback=self._output_callback,
             )
 
@@ -609,11 +631,11 @@ class LinuxMRT3A2AEngine:
                 self._in_channels = max(1, in_ch)
                 self._in_stream = sd.InputStream(
                     samplerate=SAMPLE_RATE,
-                    blocksize=AUDIO_BLOCKSIZE,
+                    blocksize=blocksize,
                     channels=self._in_channels,
                     dtype="float32",
                     device=in_dev,
-                    latency=AUDIO_STREAM_LATENCY,
+                    latency=stream_latency,
                     callback=self._input_callback,
                 )
                 self._running = True
@@ -626,10 +648,11 @@ class LinuxMRT3A2AEngine:
                 self._in_stream.start()
             self._out_stream.start()
             logger.info(
-                "Started MRT3 A2A (%s mode, cushion=%dms, block=%d, ch_mode=%s) in=%r out=%r",
+                "Started MRT3 A2A (%s mode, cushion=%.1fms, block=%d, io_lat=%.0fms, ch_mode=%s) in=%r out=%r",
                 self.input_mode,
                 self.buffer_ms,
-                AUDIO_BLOCKSIZE,
+                blocksize,
+                stream_latency * 1000.0,
                 self.input_channel_mode,
                 in_dev,
                 out_dev,
@@ -717,8 +740,9 @@ class LinuxMRT3A2AEngine:
         while buf.shape[0] >= FRAME_SAMPLES:
             block = buf[:FRAME_SAMPLES]
             buf = buf[FRAME_SAMPLES:]
-            # Allow up to 4 blocks (160 ms) of transient burst buffering before dropping stale input
-            if self._in_queue.qsize() >= 4:
+            # Keep input queue tight in ultra-low latency modes so stale input never piles up
+            max_q = 2 if self.buffer_ms <= 50.0 else 4
+            if self._in_queue.qsize() >= max_q:
                 try:
                     self._in_queue.get_nowait()
                 except queue.Empty:
@@ -911,20 +935,20 @@ class LinuxMRT3A2AEngine:
                 continue
 
             if self._need_reprime:
-                # Recover cleanly from a rare transient underrun by restoring the cushion once
+                # Recover cleanly from a rare transient underrun by restoring the exact chosen cushion
                 self._need_reprime = False
                 avail = self._out_ring.available()
-                min_pad = AUDIO_BLOCKSIZE if target_samples <= FRAME_SAMPLES else (target_samples - FRAME_SAMPLES)
+                min_pad = max(0, target_samples - FRAME_SAMPLES)
                 deficit = max(0, min_pad - avail)
                 if deficit > 0:
                     self._out_ring.write(np.zeros((deficit, 2), dtype=np.float32))
                 self._out_ring.write(self._apply_fade_in(out_block))
                 continue
 
-            # Live shrink & drift cap: if the user lowers buffer_ms while playing (or mic clock
-            # drifts ahead of sink clock), skip writing a block so latency drops immediately.
-            if self._out_ring.available() > target_samples + (FRAME_SAMPLES // 2):
-                continue
+            # Tight drift cap: if writing this 40 ms block would push ring fill past
+            # target + 1 I/O block, trim excess old samples before writing.
+            if self._out_ring.available() + FRAME_SAMPLES > target_samples + self._active_blocksize:
+                self._out_ring.trim_to(max(0, target_samples - FRAME_SAMPLES))
 
             self._out_ring.write(out_block)
 
@@ -987,6 +1011,8 @@ class LinuxMRT3A2AEngine:
             "effectiveChannelMode": self._effective_channel_mode,
             "bufferFrames": self.buffer_frames,
             "bufferMsTarget": self.buffer_ms,
+            "ultraLowIo": self.ultra_low_io,
+            "ioBlockMs": round(self._active_blocksize / (SAMPLE_RATE / 1000.0), 2),
             "inputFile": self._file_name,
             "inputDevice": self._input_device,
             "outputDevice": self._output_device,

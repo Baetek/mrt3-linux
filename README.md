@@ -91,7 +91,7 @@ Upstream `magenta-realtime` targets Apple Silicon (macOS C++ / MLX) for real-tim
   - Exact `bfloat16` Distance-Aware Dropout (`dad_alpha`), eliminating fp32 attention dtype promotion.
 
 ### 2. Low-Latency PipeWire Audio Engine ([`linux_rt/a2a_engine.py`](linux_rt/a2a_engine.py), [`linux_rt/audio_io.py`](linux_rt/audio_io.py), [`linux_rt/mlx_worker.py`](linux_rt/mlx_worker.py))
-- **Decoupled PipeWire Input/Output streams** (`blocksize=480` = 10 ms, exact divisor of 40 ms MRT3 frames) with a self-recovering `StereoRingBuffer`, click-free 10 ms fade-in recovery, and live buffer cushion control (`40 / 50 / 60 / 80 / 120 / 160 / 240 ms`).
+- **Decoupled PipeWire Input/Output streams** (`blocksize=240` = 5 ms, `latency=10 ms` by default — 0 xruns on USB & Bluetooth — plus an optional **Ultra-Low 5 ms / 2.5 ms block** toggle for wired USB interfaces) with a self-recovering `StereoRingBuffer`, instant live trim, click-free 5 ms fade-in recovery, and fine-grained buffer cushion presets (`+0 ms / 40 ms`, `+2.5 ms / 42.5 ms`, `+5 ms / 45 ms`, `+10 ms / 50 ms`, `+15 ms / 55 ms`, `+20 ms / 60 ms`, `+40 ms / 80 ms`, up to `240 ms`).
 - **Native PipeWire device discovery (`pw-dump` / `wpctl`)** so USB audio interfaces and Bluetooth A2DP headphones appear and switch cleanly without restarting the server.
 - **Automatic mono/stereo channel routing (`auto`)** — detects single-channel USB interfaces (e.g. Focusrite Scarlett Ch 1 mic/guitar with silent Ch 2) and mirrors the active channel to stereo automatically.
 - **Hybrid Intel P-core / E-core thread pinning & bounded MusicCoCa TFLite** (`num_threads=2` on E-cores) so typing a new style prompt never causes 32-thread XNNPACK CPU storms or audio glitches.
@@ -106,10 +106,10 @@ Upstream `magenta-realtime` targets Apple Silicon (macOS C++ / MLX) for real-tim
 
 - **Use headphones** when jamming with a microphone so MRT3 doesn't hear and feedback on its own output.
 - **DAW / App routing on PipeWire**: Use `qpwgraph` or `helvum` to route any DAW track, synth, or browser audio straight into `alsa_capture.python3.12`.
-- **Buffer guide**:
-  - `40–60 ms`: Wired headphones / USB interface direct output
-  - `80 ms` *(default)*: Lowest reliable cushion for most setups
-  - `120–160 ms`: Extra safety margin for Bluetooth A2DP headphones
+- **Buffer guide** (extra jitter cushion on top of MRT3's 40 ms / 25 Hz codec frame):
+  - `+0 ms` (`40 ms`) – `+5 ms` (`45 ms`) + **5 ms PipeWire I/O**: Tightest possible latency on wired headphones / USB interfaces (especially with `INT4` or `INT8`)
+  - `+10 ms` (`50 ms`) – `+20 ms` (`60 ms`, *default*): Ultra-responsive low latency with jitter headroom
+  - `+40 ms` (`80 ms`) – `+80 ms` (`120 ms`): Extra safety margin for Bluetooth A2DP headphones
 - **Guidance tips**:
   - **Style CFG** (`1.4`): Raise to push harder toward your text prompt; lower to `0` to ignore the prompt.
   - **Audio CFG** (`0.60`): Raise to lock more tightly to your live rhythm/harmony.
