@@ -4,6 +4,9 @@
 
 Run **Magenta RealTime 3 (MRT3)** — a 2.3B-parameter streaming audio-to-audio accompaniment model — **live at 25 Hz (40 ms frames) with low latency and zero dropouts on Linux + NVIDIA GPUs** via PipeWire and a browser-based studio UI.
 
+![MRT3 Linux Live Audio-to-Audio Studio UI](docs/studio-ui.png)
+*Browser-based studio UI running MRT3 live on Linux + NVIDIA CUDA via PipeWire, with live style/role steering, guidance & self-memory controls, precision switching, and real-time latency telemetry.*
+
 ---
 
 ## Quick Start
@@ -68,6 +71,9 @@ You can also set the startup precision via environment variable:
 ```bash
 MRT3_QUANT=int4 mrt3-linux --open
 ```
+
+![Engine & Latency Controls and Live Telemetry](docs/engine-latency-detail.png)
+*Live buffer cushion, optional 5 ms PipeWire I/O mode, on-the-fly precision picker (`INT8 / FP8 / INT4 / BF16`), and real-time frame latency / dropout meters.*
 
 ---
 
